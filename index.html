@@ -1,0 +1,576 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Subway Babang Napis - Kota Detail</title>
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            width: 100%;
+            height: 100%;
+            background-color: #87CEEB; /* Warna langit cerah */
+            font-family: 'Arial', sans-serif;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        #canvas-container {
+            width: 100%;
+            height: 100%;
+            position: absolute;
+            top: 0;
+            left: 0;
+        }
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            box-sizing: border-box;
+            padding: 20px;
+        }
+        .hud {
+            color: #fff;
+            font-size: 22px;
+            font-weight: bold;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
+            pointer-events: auto;
+            background: rgba(0,0,0,0.3);
+            padding: 5px 15px;
+            border-radius: 15px;
+        }
+        #screen-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.75);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 10;
+        }
+        .menu-title {
+            color: #ffcc00;
+            font-size: 34px;
+            font-weight: bold;
+            text-align: center;
+            margin-bottom: 10px;
+            text-shadow: 3px 3px 0px #cc0000;
+            letter-spacing: 1px;
+        }
+        .menu-subtitle {
+            color: #fff;
+            font-size: 15px;
+            margin-bottom: 30px;
+            text-align: center;
+            line-height: 1.4;
+        }
+        .btn {
+            background: linear-gradient(to bottom, #ffcc00, #ff9900);
+            border: none;
+            padding: 15px 45px;
+            font-size: 22px;
+            font-weight: bold;
+            color: #fff;
+            border-radius: 30px;
+            box-shadow: 0 6px 0 #cc6600, 0 8px 15px rgba(0,0,0,0.5);
+            cursor: pointer;
+        }
+        .btn:active {
+            transform: translateY(4px);
+            box-shadow: 0 2px 0 #cc6600, 0 4px 6px rgba(0,0,0,0.5);
+        }
+    </style>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+
+    <div id="canvas-container"></div>
+
+    <div id="ui-layer">
+        <div style="display: flex; justify-content: space-between; width: 100%;">
+            <div id="coin-box" class="hud">🪙 <span id="coin-val">0</span></div>
+            <div id="score-box" class="hud">SKOR: <span id="score-val">0</span></div>
+        </div>
+    </div>
+
+    <div id="screen-overlay">
+        <div id="game-title" class="menu-title">SUBWAY BABANG NAPIS</div>
+        <div id="game-subtitle" class="menu-subtitle">Swipe Kanan/Kiri untuk pindah jalur<br>Swipe Atas untuk melompati rintangan</div>
+        <button id="start-btn" class="btn">MAIN</button>
+    </div>
+
+    <script>
+        // --- Konfigurasi Utama ---
+        let scene, camera, renderer;
+        let player;
+        let lanes = [-3.5, 0, 3.5]; // Jarak antar rel kereta
+        let currentLane = 1; 
+        let targetX = lanes[currentLane];
+        
+        let isJumping = false;
+        let jumpVelocity = 0;
+        const gravity = 0.55;
+        
+        let obstacles = [];
+        let coins = [];
+        let cityDecorations = [];
+        
+        let gameSpeed = 0.6;
+        let baseSpeed = 0.6;
+        let score = 0;
+        let coinCount = 0;
+        let isPlaying = false;
+        
+        const trackLength = 160;
+        let environmentChunks = [];
+
+        // Elemen HTML
+        const startBtn = document.getElementById('start-btn');
+        const screenOverlay = document.getElementById('screen-overlay');
+        const gameTitle = document.getElementById('game-title');
+        const gameSubtitle = document.getElementById('game-subtitle');
+        const scoreVal = document.getElementById('score-val');
+        const coinVal = document.getElementById('coin-val');
+
+        function init() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0xa5dbfc); // Langit biru cerah ceria
+            scene.fog = new THREE.FogExp2(0xa5dbfc, 0.012); // Efek kabut udara jarak jauh
+
+            camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(0, 5.5, -9);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.shadowMap.enabled = true;
+            document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+            // Pencahayaan Luar Ruangan (Sinar Matahari Kota)
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.65);
+            scene.add(ambientLight);
+
+            const sunLight = new THREE.DirectionalLight(0xfffaed, 0.85);
+            sunLight.position.set(10, 25, -10);
+            sunLight.castShadow = true;
+            scene.add(sunLight);
+
+            // Buat Objek Utama
+            createPlayer();
+            createEnvironment(0);
+            createEnvironment(trackLength);
+
+            // Atur Event Kontrol Layar Sentuh HP
+            window.addEventListener('resize', onWindowResize);
+            setupTouchControls();
+
+            startBtn.addEventListener('click', startGame);
+        }
+
+        // --- Membuat Karakter Bergaya Kotak Maskot ---
+        function createPlayer() {
+            player = new THREE.Group();
+
+            // Badan (Jaket Hoodie Merah Keren)
+            const bodyGeo = new THREE.BoxGeometry(1.2, 1.5, 0.8);
+            const bodyMat = new THREE.MeshLambertMaterial({ color: 0xe62117 });
+            const body = new THREE.Mesh(bodyGeo, bodyMat);
+            body.position.y = 1.25;
+            body.castShadow = true;
+            player.add(body);
+
+            // Kepala Babang Napis
+            const headGeo = new THREE.BoxGeometry(0.8, 0.8, 0.8);
+            const headMat = new THREE.MeshLambertMaterial({ color: 0xffe0bd });
+            const head = new THREE.Mesh(headGeo, headMat);
+            head.position.y = 2.35;
+            head.castShadow = true;
+            player.add(head);
+
+            // Topi Snapback Terbalik Hitam
+            const capGeo = new THREE.BoxGeometry(0.85, 0.25, 0.85);
+            const capMat = new THREE.MeshLambertMaterial({ color: 0x222222 });
+            const cap = new THREE.Mesh(capGeo, capMat);
+            cap.position.y = 2.75;
+            player.add(cap);
+
+            const visorGeo = new THREE.BoxGeometry(0.8, 0.05, 0.4);
+            const visor = new THREE.Mesh(visorGeo, capMat);
+            visor.position.set(0, 2.7, -0.5);
+            player.add(visor);
+
+            // Celana & Sepatu Jeans
+            const legGeo = new THREE.BoxGeometry(0.4, 0.6, 0.4);
+            const legMat = new THREE.MeshLambertMaterial({ color: 0x1f3a60 }); // Celana Biru Tua
+
+            const leftLeg = new THREE.Mesh(legGeo, legMat);
+            leftLeg.position.set(-0.3, 0.3, 0);
+            player.add(leftLeg);
+
+            const rightLeg = new THREE.Mesh(legGeo, legMat);
+            rightLeg.position.set(0.3, 0.3, 0);
+            player.add(rightLeg);
+
+            player.position.set(lanes[currentLane], 0, 0);
+            scene.add(player);
+        }
+
+        // --- Membuat Kota Detail & Jalur Kereta (Environment) ---
+        function createEnvironment(zOffset) {
+            const chunk = new THREE.Group();
+
+            // Tanah/Samping Rel (Rumput & Trotoar)
+            const groundGeo = new THREE.PlaneGeometry(60, trackLength);
+            const groundMat = new THREE.MeshLambertMaterial({ color: 0x5c9e32 }); // Rumput hijau kota
+            const ground = new THREE.Mesh(groundGeo, groundMat);
+            ground.rotation.x = -Math.PI / 2;
+            ground.position.set(0, -0.02, zOffset + trackLength/2);
+            ground.receiveShadow = true;
+            chunk.add(ground);
+
+            // Area Utama Rel Kereta (Kerikil Abu-Abu)
+            const ballastGeo = new THREE.PlaneGeometry(13, trackLength);
+            const ballastMat = new THREE.MeshLambertMaterial({ color: 0x777777 });
+            const ballast = new THREE.Mesh(ballastGeo, ballastMat);
+            ballast.rotation.x = -Math.PI / 2;
+            ballast.position.set(0, 0, zOffset + trackLength/2);
+            ballast.receiveShadow = true;
+            chunk.add(ballast);
+
+            // Menggambar 3 Pasang Rel Besi
+            lanes.forEach(xPos => {
+                const railMat = new THREE.MeshLambertMaterial({ color: 0xcccccc });
+                const rail1 = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.1, trackLength), railMat);
+                rail1.position.set(xPos - 0.8, 0.05, zOffset + trackLength/2);
+                chunk.add(rail1);
+
+                const rail2 = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.1, trackLength), railMat);
+                rail2.position.set(xPos + 0.8, 0.05, zOffset + trackLength/2);
+                chunk.add(rail2);
+
+                // Bantalan Kayu Rel Kereta
+                for (let z = 0; z < trackLength; z += 3) {
+                    const sleeperGeo = new THREE.BoxGeometry(2, 0.05, 0.4);
+                    const sleeperMat = new THREE.MeshLambertMaterial({ color: 0x5a3d28 });
+                    const sleeper = new THREE.Mesh(sleeperGeo, sleeperMat);
+                    sleeper.position.set(xPos, 0.02, zOffset + z);
+                    chunk.add(sleeper);
+                }
+            });
+
+            // ====== DEKORASI KOTA DETAIL (Gedung, Pohon, Tiang Lampu) ======
+            const buildingColors = [0xf0a05e, 0x5ea0f0, 0xa05ef0, 0xf05e7b, 0xdddddd];
+            
+            for (let z = 10; z < trackLength; z += 25) {
+                // --- SISI KIRI KOTA ---
+                // Gedung Bertingkat
+                let hLeft = 12 + Math.random() * 15;
+                let bLeftGeo = new THREE.BoxGeometry(10, hLeft, 12);
+                let bLeftMat = new THREE.MeshLambertMaterial({ color: buildingColors[Math.floor(Math.random() * buildingColors.length)] });
+                let bLeft = new THREE.Mesh(bLeftGeo, bLeftMat);
+                bLeft.position.set(-15 - Math.random()*3, hLeft/2, zOffset + z);
+                bLeft.castShadow = true;
+                bLeft.receiveShadow = true;
+                chunk.add(bLeft);
+
+                // Pohon di pinggir rel kiri
+                createTree(chunk, -8, zOffset + z + 10);
+
+                // --- SISI KANAN KOTA ---
+                // Gedung Bertingkat
+                let hRight = 12 + Math.random() * 15;
+                let bRightGeo = new THREE.BoxGeometry(10, hRight, 12);
+                let bRightMat = new THREE.MeshLambertMaterial({ color: buildingColors[Math.floor(Math.random() * buildingColors.length)] });
+                let bRight = new THREE.Mesh(bRightGeo, bRightMat);
+                bRight.position.set(15 + Math.random()*3, hRight/2, zOffset + z + 8);
+                bRight.castShadow = true;
+                bRight.receiveShadow = true;
+                chunk.add(bRight);
+
+                // Tiang Lampu Jalan Kanan
+                createStreetLight(chunk, 7, zOffset + z);
+            }
+
+            scene.add(chunk);
+            environmentChunks.push({ mesh: chunk, zPos: zOffset });
+        }
+
+        // Fungsi Pembantu Membuat Pohon 3D
+        function createTree(group, x, z) {
+            const trunkGeo = new THREE.CylinderGeometry(0.2, 0.3, 3, 8);
+            const trunkMat = new THREE.MeshLambertMaterial({ color: 0x5a3d28 });
+            const trunk = new THREE.Mesh(trunkGeo, trunkMat);
+            trunk.position.set(x, 1.5, z);
+            group.add(trunk);
+
+            const leavesGeo = new THREE.DodecahedronGeometry(1.5, 1);
+            const leavesMat = new THREE.MeshLambertMaterial({ color: 0x2e6f1a });
+            const leaves = new THREE.Mesh(leavesGeo, leavesMat);
+            leaves.position.set(x, 3.5, z);
+            leaves.castShadow = true;
+            group.add(leaves);
+        }
+
+        // Fungsi Pembantu Membuat Tiang Lampu
+        function createStreetLight(group, x, z) {
+            const poleGeo = new THREE.CylinderGeometry(0.08, 0.1, 5, 8);
+            const poleMat = new THREE.MeshLambertMaterial({ color: 0x333333 });
+            const pole = new THREE.Mesh(poleGeo, poleMat);
+            pole.position.set(x, 2.5, z);
+            group.add(pole);
+
+            const lightGeo = new THREE.BoxGeometry(0.6, 0.2, 0.4);
+            const lightMat = new THREE.MeshBasicMaterial({ color: 0xfff0b3 });
+            const light = new THREE.Mesh(lightGeo, lightMat);
+            light.position.set(x - 0.2, 5, z);
+            group.add(light);
+        }
+
+        // --- Spawning Kereta Penghalang & Koin ---
+        function spawnObstacles(zBase) {
+            obstacles = obstacles.filter(obs => {
+                if(obs.position.z < camera.position.z - 15) { scene.remove(obs); return false; }
+                return true;
+            });
+            coins = coins.filter(coin => {
+                if(coin.position.z < camera.position.z - 15) { scene.remove(coin); return false; }
+                return true;
+            });
+
+            const laneChoices = [0, 1, 2];
+            const obstacleLane = laneChoices[Math.floor(Math.random() * laneChoices.length)];
+            
+            const isTrain = Math.random() > 0.45;
+            let obsGeo, obsMat, obsY;
+
+            if(isTrain) {
+                obsGeo = new THREE.BoxGeometry(2.4, 3.8, 9); // Kereta Subway Besar
+                obsMat = new THREE.MeshLambertMaterial({ color: 0x1f5799 });
+                obsY = 1.9;
+            } else {
+                obsGeo = new THREE.BoxGeometry(2.4, 1.3, 1.2); // Penghalang Jalan Kuning
+                obsMat = new THREE.MeshLambertMaterial({ color: 0xfcb103 });
+                obsY = 0.65;
+            }
+
+            const obs = new THREE.Mesh(obsGeo, obsMat);
+            obs.position.set(lanes[obstacleLane], obsY, zBase + 110);
+            obs.castShadow = true;
+            scene.add(obs);
+            obstacles.push(obs);
+
+            // Letakkan koin emas di jalur aman
+            laneChoices.forEach(lane => {
+                if(lane !== obstacleLane || !isTrain) {
+                    const coinGeo = new THREE.CylinderGeometry(0.45, 0.45, 0.12, 12);
+                    const coinMat = new THREE.MeshPhongMaterial({ color: 0xffd700, shininess: 120 });
+                    const coin = new THREE.Mesh(coinGeo, coinMat);
+                    coin.rotation.x = Math.PI / 2;
+                    
+                    const coinY = (lane === obstacleLane && !isTrain) ? 2.8 : 1.3;
+                    coin.position.set(lanes[lane], coinY, zBase + 110 + (Math.random() * 12 - 6));
+                    scene.add(coin);
+                    coins.push(coin);
+                }
+            });
+        }
+
+        // ====== KONTROL REVISI: SWIPE DIATUR ULANG AGAR TIDAK TERBALIK ======
+        function setupTouchControls() {
+            let touchStartX = 0;
+            let touchStartY = 0;
+
+            window.addEventListener('touchstart', (e) => {
+                touchStartX = e.changedTouches[0].screenX;
+                touchStartY = e.changedTouches[0].screenY;
+            }, { passive: true });
+
+            window.addEventListener('touchend', (e) => {
+                if (!isPlaying) return;
+
+                let touchEndX = e.changedTouches[0].screenX;
+                let touchEndY = e.changedTouches[0].screenY;
+
+                let dx = touchEndX - touchStartX;
+                let dy = touchEndY - touchStartY;
+
+                if (Math.abs(dx) > Math.abs(dy)) {
+                    // --- PERBAIKAN LOGIKA SWIPE HORIZONTAL ---
+                    if (dx > 35) {
+                        // Gerakan Jari Geser ke Kanan -> Karakter Bergerak ke Kanan
+                        if (currentLane < 2) currentLane++; 
+                    } else if (dx < -35) {
+                        // Gerakan Jari Geser ke Kiri -> Karakter Bergerak ke Kiri
+                        if (currentLane > 0) currentLane--;
+                    }
+                } else {
+                    // Swipe Vertikal Atas untuk Lompat
+                    if (dy < -35 && !isJumping) {
+                        isJumping = true;
+                        jumpVelocity = 5.8;
+                    }
+                }
+                targetX = lanes[currentLane];
+            }, { passive: true });
+            
+            // Cadangan tombol Keyboard jika dites di laptop
+            window.addEventListener('keydown', (e) => {
+                if (!isPlaying) return;
+                if ((e.key === 'ArrowLeft' || e.key === 'a') && currentLane > 0) currentLane--;
+                if ((e.key === 'ArrowRight' || e.key === 'd') && currentLane < 2) currentLane++;
+                if ((e.key === 'ArrowUp' || e.key === 'w') && !isJumping) {
+                    isJumping = true;
+                    jumpVelocity = 5.8;
+                }
+                targetX = lanes[currentLane];
+            });
+        }
+
+        // --- Perputaran/Loop Detik Game ---
+        let spawnTimer = 0;
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            if (isPlaying) {
+                // Kecepatan & Poin skor konstan naik
+                gameSpeed = baseSpeed + (score * 0.00004);
+                score += Math.floor(gameSpeed * 2.5);
+                scoreVal.innerText = score;
+
+                // Bergerak Maju ke depan (Sumbu Z)
+                player.position.z += gameSpeed;
+
+                // Animasi Transisi Pindah Jalur Lancar (X Lerp)
+                player.position.x += (targetX - player.position.x) * 0.22;
+
+                // Kamera Mengikuti Pergerakan Karakter Utama Secara Presisi & Luwes
+                camera.position.z = player.position.z - 8.5;
+                camera.position.x += (player.position.x - camera.position.x) * 0.12; 
+                camera.lookAt(player.position.x, player.position.y + 1.8, player.position.z + 14);
+
+                // Mekanik Fisika Melompat
+                if (isJumping) {
+                    player.position.y += jumpVelocity * 0.1;
+                    jumpVelocity -= gravity;
+                    if (player.position.y <= 0) {
+                        player.position.y = 0;
+                        isJumping = false;
+                    }
+                }
+
+                // Efek Kaki Berlari Bergantian
+                if(!isJumping) {
+                    const time = Date.now() * 0.012;
+                    player.children[4].position.z = Math.sin(time) * 0.35;
+                    player.children[5].position.z = -Math.sin(time) * 0.35;
+                }
+
+                // Mengulang Trek Kota di depan agar tak berujung (Infinite Map Loop)
+                environmentChunks.forEach(chunk => {
+                    if (camera.position.z - chunk.zPos > trackLength) {
+                        // Geser potongan dunia lama yang terlewat jauh ke barisan depan
+                        chunk.mesh.position.z += trackLength * 2;
+                        chunk.zPos += trackLength * 2;
+                        
+                        // Sedikit ubah susunan visual agar acak
+                        chunk.mesh.children.forEach(child => {
+                            if(child.geometry && child.geometry.type === "BoxGeometry" && Math.abs(child.position.x) > 10) {
+                                child.position.x = (child.position.x > 0 ? 1 : -1) * (14 + Math.random() * 5);
+                            }
+                        });
+                    }
+                });
+
+                // Spawn musuh baru berkala
+                spawnTimer += gameSpeed;
+                if (spawnTimer > 28) {
+                    spawnObstacles(player.position.z);
+                    spawnTimer = 0;
+                }
+
+                // Animasi koin berputar di tempat
+                coins.forEach(coin => coin.rotation.z += 0.06);
+
+                // Pengecekan Tabrakan Fisik
+                checkCollisions();
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        // --- Deteksi Tabrakan Koin & Kereta ---
+        function checkCollisions() {
+            const playerBox = new THREE.Box3().setFromObject(player);
+
+            // Tabrak Kereta / Palang -> Game Over
+            obstacles.forEach(obs => {
+                const obsBox = new THREE.Box3().setFromObject(obs);
+                if (playerBox.intersectsBox(obsBox)) {
+                    gameOver();
+                }
+            });
+
+            // Ambil Koin Emas
+            coins.forEach((coin, index) => {
+                const coinBox = new THREE.Box3().setFromObject(coin);
+                if (playerBox.intersectsBox(coinBox)) {
+                    scene.remove(coin);
+                    coins.splice(index, 1);
+                    coinCount++;
+                    coinVal.innerText = coinCount;
+                    score += 400; // Hadiah bonus skor koin
+                }
+            });
+        }
+
+        function startGame() {
+            score = 0;
+            coinCount = 0;
+            gameSpeed = baseSpeed;
+            currentLane = 1;
+            targetX = lanes[currentLane];
+            player.position.set(targetX, 0, 0);
+            camera.position.set(0, 5.5, -9);
+            scoreVal.innerText = "0";
+            coinVal.innerText = "0";
+
+            obstacles.forEach(obs => scene.remove(obs));
+            coins.forEach(coin => scene.remove(coin));
+            obstacles = [];
+            coins = [];
+
+            screenOverlay.style.display = 'none';
+            isPlaying = true;
+        }
+
+        function gameOver() {
+            isPlaying = false;
+            gameTitle.innerText = "GAME OVER";
+            gameSubtitle.innerHTML = `Babang Napis Tertangkap Polisi Kota!<br><b>Skor Akhir: ${score}</b><br>🪙 Jumlah Koin: ${coinCount}`;
+            startBtn.innerText = "MAIN LAGI";
+            screenOverlay.style.display = 'flex';
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // Jalankan Permainan
+        init();
+        animate();
+    </script>
+</body>
+</html>
